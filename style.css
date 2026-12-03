@@ -3511,7 +3511,11 @@ body.profile-wide-dpad #winFact {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* contain, not cover (batch H58, his pendulum catch): the wrap is shaped to
+     the PIXEL ART's aspect, so cover cropped photos whose aspect differs —
+     pendulum's 20x15 landscape box cut the bottom off the square photo. The
+     whole photo must always be visible; letterbox sides take the wrap ground. */
+  object-fit: contain;
   opacity: 0;
   transition: opacity 0.35s ease;
   pointer-events: none;
