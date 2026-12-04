@@ -79,7 +79,7 @@
 </head>
 <body>
 <h1>Puzzle editor</h1>
-<div class="hint" style="margin:-4px 0 12px" id="buildStamp">editor build r50 · 2026-12-04 — if you can read "r50" here, your copy is the latest · <span id="libStamp">library: …</span> <span id="updateStamp"></span></div>
+<div class="hint" style="margin:-4px 0 12px" id="buildStamp">editor build r51 · 2026-12-04 — if you can read "r51" here, your copy is the latest · <span id="libStamp">library: …</span> <span id="updateStamp"></span></div>
 <details class="sub"><summary style="cursor:pointer; color:var(--dim)">what each mode does — tap to open</summary><p style="margin:6px 0 0">The retired in-app editor, recreated as a standalone drafting station. <b style="color:var(--ink)">Values</b>
 mode edits the solution itself (which cells are filled — the clues follow); every cell shows its art color
 at full strength and <b style="color:var(--ink)">TRUE cells carry a gold ring</b> around them, like the app's given
@@ -236,6 +236,10 @@ handing the draft to Claude.</p></details>
     deleting your save. (The seed itself is never touched from here; the library snapshot's vintage is stamped
     at the top of the page.) The scorpion restage waits under "Restages", its source image attached. Puzzles
     with a known source (Restages / Drafts / Candidates) show it beside the grid.</span>
+  </div>
+  <div class="row">
+    <button id="libSavesExportBtn" title="pack ALL your saved library versions (every '— YOURS ✎' entry) into ONE paste for Claude — this is how your fixes reach the real game">Export my library saves</button>
+    <span class="hint" id="libSavesExportMsg">the merge-pass handoff: one click packs every puzzle you've saved — then Copy to clipboard and paste it all to Claude</span>
   </div>
 </div>
 
@@ -1470,6 +1474,40 @@ document.getElementById("fleetForgetBtn").addEventListener("click", () => {
   forgetLibSave(p.id);
   fillFleetSel(); fleetSel.value = p.id; syncFleetBtns();
 });
+// round 51: the bulk handoff — his merge pass ends with ONE paste, not eleven.
+// Reads the overlay store directly (never touches the working grid or the
+// save slots) and reuses the export box + Copy to clipboard button.
+function buildLibSavesExport() {
+  const saves = readLibSaves();
+  const ids = Object.keys(saves).sort();
+  return {
+    _note: "bulk export of the editor's library saves — Claude verifies each against the archive and merges into the seed",
+    seedVersion: (typeof LIBRARY_META !== "undefined" && LIBRARY_META) ? LIBRARY_META.seedVersion : null,
+    count: ids.length,
+    saves: ids.map(id => {
+      const s = saves[id];
+      const p = FLEET.find(q => q.id === id);
+      return { id, libraryName: p ? p.n : null, draftName: s.name || "",
+               width: s.w, height: s.h, truth: s.cells, colors: s.art,
+               savedAt: s.ts || null };
+    })
+  };
+}
+document.getElementById("libSavesExportBtn").addEventListener("click", () => {
+  const payload = buildLibSavesExport();
+  const msg = document.getElementById("libSavesExportMsg");
+  if (!payload.count) {
+    msg.textContent = "no library saves yet — Save a puzzle first (the dropdown marks saved ones '— YOURS ✎')";
+    return;
+  }
+  lastExport = JSON.stringify(payload, null, 1);
+  const box = document.getElementById("exportBox");
+  box.style.display = "block"; box.textContent = lastExport;
+  document.getElementById("copyBtn").disabled = false;
+  msg.textContent = payload.count + " saved puzzle" + (payload.count > 1 ? "s" : "") +
+    " packed (" + payload.saves.map(s => s.libraryName || s.id).join(", ") +
+    ") — hit Copy to clipboard and paste it ALL to Claude";
+});
 
 // ---- image column (round 48 — his "combine the upload image function and
 // the image comparing function") ----
@@ -2058,6 +2096,17 @@ fetch("editor.html", { cache: "no-store" }).then(r => r.text()).then(t => {
         ok("forget removes the overlay", !readLibSaves()["0023"]);
         gridDirty = false; document.getElementById("fleetLoadBtn").click();
         ok("after forget, Load copy is pristine again", art[0][0] !== "#123456");
+        // round 51: the bulk handoff — one paste carries every overlay save
+        writeLibSave("0030", { w: 4, h: 4, cells: blank(4, 4), art: blankArt(4, 4), name: "giraffe (copy)", ts: "2026-12-04T00:00:00.000Z" });
+        gridDirty = false; document.getElementById("fleetLoadBtn").click();
+        cells[0][0] = true; art[0][0] = "#654321"; gridDirty = false;
+        document.getElementById("saveBtn").click();
+        const bulk = buildLibSavesExport();
+        ok("bulk export packs every save", bulk.count === 2 && bulk.saves[0].id === "0023" && bulk.saves[1].id === "0030");
+        ok("bulk entries carry names + dims + grids", bulk.saves[0].libraryName === "sunflower" && bulk.saves[0].width === g23.w && bulk.saves[0].truth[0][0] === true && bulk.saves[1].libraryName === "giraffe");
+        document.getElementById("libSavesExportBtn").click();
+        ok("the bulk button fills the export box", document.getElementById("exportBox").textContent.indexOf('"count": 2') >= 0);
+        forgetLibSave("0030");
         // classify answers BESIDE the button and the verdict survives a stroke
         // (a 4x4 diagonal pair: rows/cols "1","1" — two fillings fit, NON-UNIQUE)
         setSize(4, 4);
