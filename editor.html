@@ -79,7 +79,7 @@
 </head>
 <body>
 <h1>Puzzle editor</h1>
-<div class="hint" style="margin:-4px 0 12px" id="buildStamp">editor build r49 · 2026-12-04 — if you can read "r49" here, your copy is the latest · <span id="libStamp">library: …</span> <span id="updateStamp"></span></div>
+<div class="hint" style="margin:-4px 0 12px" id="buildStamp">editor build r50 · 2026-12-04 — if you can read "r50" here, your copy is the latest · <span id="libStamp">library: …</span> <span id="updateStamp"></span></div>
 <details class="sub"><summary style="cursor:pointer; color:var(--dim)">what each mode does — tap to open</summary><p style="margin:6px 0 0">The retired in-app editor, recreated as a standalone drafting station. <b style="color:var(--ink)">Values</b>
 mode edits the solution itself (which cells are filled — the clues follow); every cell shows its art color
 at full strength and <b style="color:var(--ink)">TRUE cells carry a gold ring</b> around them, like the app's given
@@ -154,7 +154,7 @@ handing the draft to Claude.</p></details>
       <label>w <input type="number" id="cw" min="4" max="25" value="15"></label>
       <label>h <input type="number" id="ch" min="4" max="25" value="10"></label>
       <button id="newBtn">+ New</button>
-      <button id="saveBtn" title="checkpoint your draft to this browser right now (everything also autosaves after each stroke) — the checkpoint SURVIVES loading fresh copies; bring it back with Resume saved. Export is still the only way to keep more than one draft">Save</button>
+      <button id="saveBtn" title="checkpoint your draft to this browser right now (everything also autosaves after each stroke) — the checkpoint SURVIVES loading copies; bring it back with Resume saved. If the draft belongs to a library puzzle, Save ALSO updates that puzzle's library copy — Load copy then serves YOUR version. Export is still the only way to keep more than one draft">Save</button>
       <button id="resumeBtn" title="load back the draft you last explicitly Saved — it survives loading fresh copies">Resume saved</button>
       <button id="undoBtn">Undo</button>
       <button id="clearBtn">Clear</button>
@@ -224,14 +224,18 @@ handing the draft to Claude.</p></details>
 </div>
 
 <div class="panel">
-  <h2>Load a library puzzle (fresh copy)</h2>
+  <h2>Load a library puzzle</h2>
   <div class="row">
     <select id="fleetSel"><option value="">pick from the library…</option></select>
-    <button id="fleetLoadBtn">Load fresh copy</button>
-    <span class="hint">loads the PRISTINE library version, REPLACING whatever is on the grid — it asks first
-    while you have unsaved work (the seed itself is never touched from here; the library snapshot's vintage is
-    stamped at the top of the page). The scorpion restage waits under "Restages", its source image attached.
-    Puzzles with a known source (Restages / Drafts / Candidates) show it beside the grid.</span>
+    <button id="fleetLoadBtn" title="load the selected puzzle — YOUR saved version of it if you have one (Save writes it; the dropdown marks those '— YOURS ✎'), else the pristine library original">Load copy</button>
+    <button id="fleetOrigBtn" style="display:none" title="load the library's PRISTINE original of the selected puzzle — your saved version is kept; Load copy brings it back">Load original</button>
+    <button id="fleetForgetBtn" style="display:none" title="remove YOUR saved version of the selected puzzle from the library (asks first; the grid you're working on is not touched)">forget my save</button>
+    <span class="hint">loads YOUR saved version of the puzzle if you have one (Save writes it — the dropdown
+    marks those "— YOURS ✎"), otherwise the PRISTINE library original; either way it REPLACES whatever is on
+    the grid and asks first while you have unsaved work. "Load original" brings the pristine back without
+    deleting your save. (The seed itself is never touched from here; the library snapshot's vintage is stamped
+    at the top of the page.) The scorpion restage waits under "Restages", its source image attached. Puzzles
+    with a known source (Restages / Drafts / Candidates) show it beside the grid.</span>
   </div>
 </div>
 
@@ -272,12 +276,26 @@ let cropDrag = null;      // {x0,y0,x1,y1} in 0..1 display fractions while dragg
 const LS_CROPS = "noqa.editor.crops";  // crop boxes per image, so a re-picked screenshot keeps its box
 const LS_KEY = "noqa.editor.autosave";
 
+// round 50: THE LIBRARY OVERLAY — his "Saving the current puzzle doesn't write
+// onto the library, where 'load copy' receives from. I would like it to do so."
+// Save stores the draft PER LIBRARY ENTRY here; Load copy serves his version
+// when one exists (the dropdown marks it "— YOURS ✎"), "Load original" still
+// brings the pristine, "forget my save" removes the overlay. The generated
+// library file itself is never touched — this is his browser's layer on top.
+const LS_LIBSAVES = "noqa.editor.libSaves";
+function readLibSaves() { try { return JSON.parse(localStorage.getItem(LS_LIBSAVES) || "{}") || {}; } catch { return {}; } }
+function writeLibSave(id, payload) { const s = readLibSaves(); s[id] = payload; try { localStorage.setItem(LS_LIBSAVES, JSON.stringify(s)); } catch {} }
+function forgetLibSave(id) { const s = readLibSaves(); delete s[id]; try { localStorage.setItem(LS_LIBSAVES, JSON.stringify(s)); } catch {} }
+
 // round 46: the dirty guard — his tulip trap (2026-12-04). "Load copy" (and
 // + New / a size change) REPLACES the grid and, via the single autosave slot,
 // the saved draft with it; he read the library box as "reopen my saved copy"
 // and lost an edit round to it. Any grid mutation arms the flag; the
 // destructive buttons ask first while it's armed.
 let gridDirty = false;
+// round 50: which library entry the working draft belongs to — set by every
+// library load, cleared by + New / Import; Save writes the overlay for it
+let currentLibId = null;
 function confirmDiscard(what) {
   if (!gridDirty) return true;
   const name = document.getElementById("nameInput").value.trim() || "untitled";
@@ -1156,7 +1174,7 @@ cv.addEventListener("touchcancel", endStroke);
 // ---- toolbar ----
 document.getElementById("newBtn").addEventListener("click", () => {
   if (!confirmDiscard("Starting a new puzzle")) return;
-  setSize(W, H); gridDirty = false;
+  setSize(W, H); gridDirty = false; currentLibId = null;
 });
 document.getElementById("sizePreset").addEventListener("change", e => {
   if (e.target.value === "custom") return;
@@ -1362,14 +1380,17 @@ document.getElementById("importBtn").addEventListener("click", () => {
     setSourceImage(null);
     if (Array.isArray(d.givens) && d.givens.length) lastGivenCells = d.givens.map(([ry, rx]) => [rx, ry]); // 0-based [row, col]
     buildPalette(art.flat().filter(Boolean));
-    gridDirty = true; autosave(); render(); resetStatus();
+    gridDirty = true; currentLibId = null; autosave(); render(); resetStatus();
     msg.textContent = "imported " + W + "x" + H;
   } catch (err) { msg.textContent = "import failed: " + err.message; }
 });
 
 // ---- fleet loader ----
 const fleetSel = document.getElementById("fleetSel");
-{
+function fillFleetSel() {
+  const keep = fleetSel.value;
+  fleetSel.innerHTML = '<option value="">pick from the library…</option>';
+  const saves = readLibSaves();
   const byGroup = new Map();
   for (const p of FLEET) {
     if (!byGroup.has(p.g)) byGroup.set(p.g, []);
@@ -1381,29 +1402,73 @@ const fleetSel = document.getElementById("fleetSel");
     for (const p of list) {
       const o = document.createElement("option");
       o.value = p.id;
-      o.textContent = `${p.id} ${p.n} (${p.w}x${p.h})`;
+      o.textContent = `${p.id} ${p.n} (${p.w}x${p.h})` + (saves[p.id] ? " — YOURS ✎" : "");
       og.appendChild(o);
     }
     fleetSel.appendChild(og);
   }
+  fleetSel.value = keep;
 }
-document.getElementById("fleetLoadBtn").addEventListener("click", () => {
-  const p = FLEET.find(q => q.id === fleetSel.value);
-  if (!p) return;
-  if (!confirmDiscard("Loading a fresh copy of '" + p.n + "'")) return;
-  setSize(p.w, p.h);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    cells[y][x] = !!p.t[y][x];
-    art[y][x] = (p.c && p.c[y] && typeof p.c[y][x] === "string") ? p.c[y][x] : "";
+fillFleetSel();
+// round 50: the two extra buttons exist only while the SELECTED entry has a
+// saved version — "Load original" (pristine, the save is kept) and "forget my save"
+function syncFleetBtns() {
+  const has = !!readLibSaves()[fleetSel.value];
+  document.getElementById("fleetOrigBtn").style.display = has ? "" : "none";
+  document.getElementById("fleetForgetBtn").style.display = has ? "" : "none";
+}
+fleetSel.addEventListener("change", syncFleetBtns);
+function loadFleetEntry(p, useSave) {
+  const sv = useSave ? readLibSaves()[p.id] : null;
+  if (sv && sv.cells) {
+    W = sv.w; H = sv.h; cells = sv.cells;
+    art = (sv.art && sv.art.length === sv.cells.length) ? sv.art : blankArt(W, H);
+    document.getElementById("cw").value = W; document.getElementById("ch").value = H;
+    syncPreset();
+    undoStack = []; lastGivenCells = null;
+    document.getElementById("nameInput").value = sv.name || (p.n + " (copy)");
+  } else {
+    setSize(p.w, p.h);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      cells[y][x] = !!p.t[y][x];
+      art[y][x] = (p.c && p.c[y] && typeof p.c[y][x] === "string") ? p.c[y][x] : "";
+    }
+    document.getElementById("nameInput").value = p.n + " (copy)";
   }
-  document.getElementById("nameInput").value = p.n + " (copy)";
+  currentLibId = p.id;
   rebuildPalette(art.flat().filter(Boolean));
   gridDirty = false; autosave(); render(); resetStatus();
+  const box = document.getElementById("statusBox");
+  box.className = "status clean";
+  box.textContent = (sv && sv.cells)
+    ? "loaded YOUR saved version of '" + p.n + "'" + (sv.ts ? " (saved " + fmtClock(new Date(sv.ts)) + ")" : "") +
+      " — 'Load original' brings the library's pristine one (your save is kept)"
+    : "loaded the pristine library copy of '" + p.n + "'" +
+      (readLibSaves()[p.id] ? " — your saved version still exists; Load copy brings it back" : "");
   // round 48: the image column follows the loaded puzzle — screenshot first
   // (his merge workflow), then photo, then the draft reference, and always at
   // least the art render (every entry has one). The shown image is also the
   // pixelify source — his giraffe flow: load → click Art → Pixelify.
   compareShow(p.id, "shot");
+}
+document.getElementById("fleetLoadBtn").addEventListener("click", () => {
+  const p = FLEET.find(q => q.id === fleetSel.value);
+  if (!p) return;
+  if (!confirmDiscard("Loading '" + p.n + "' from the library")) return;
+  loadFleetEntry(p, true);
+});
+document.getElementById("fleetOrigBtn").addEventListener("click", () => {
+  const p = FLEET.find(q => q.id === fleetSel.value);
+  if (!p) return;
+  if (!confirmDiscard("Loading the original '" + p.n + "'")) return;
+  loadFleetEntry(p, false);
+});
+document.getElementById("fleetForgetBtn").addEventListener("click", () => {
+  const p = FLEET.find(q => q.id === fleetSel.value);
+  if (!p || !readLibSaves()[p.id]) return;
+  if (!confirm("Remove YOUR saved version of '" + p.n + "' from the library?\n\nThe grid you're working on is not touched; Load copy will serve the pristine original again.")) return;
+  forgetLibSave(p.id);
+  fillFleetSel(); fleetSel.value = p.id; syncFleetBtns();
 });
 
 // ---- image column (round 48 — his "combine the upload image function and
@@ -1544,6 +1609,7 @@ function writeSave() {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
       w: W, h: H, cells, art, name: document.getElementById("nameInput").value,
+      lib: currentLibId,
       ts: new Date().toISOString()
     }));
     saveStateEl.style.color = "";
@@ -1579,6 +1645,25 @@ document.getElementById("saveBtn").addEventListener("click", () => {
   if (writeSave()) {
     try { localStorage.setItem(LS_SAVED, localStorage.getItem(LS_KEY)); } catch {}
     syncResumeBtn();
+    // round 50 (his giraffe letter): Save also writes the draft ONTO its
+    // library entry, so Load copy serves HIS version instead of the pristine
+    // one. The link comes from the load that brought the draft in; a draft
+    // that predates links (or was pasted in) falls back to a unique name
+    // match — "giraffe (copy)" → the library's "giraffe".
+    let libId = currentLibId;
+    if (!libId) {
+      const nm = document.getElementById("nameInput").value.replace(/ \(copy\)$/, "").trim().toLowerCase();
+      const hits = nm ? FLEET.filter(q => q.n.toLowerCase() === nm) : [];
+      if (hits.length === 1) libId = hits[0].id;
+    }
+    if (libId) {
+      currentLibId = libId;
+      writeLibSave(libId, { w: W, h: H, cells, art,
+        name: document.getElementById("nameInput").value, ts: new Date().toISOString() });
+      const lp = FLEET.find(q => q.id === libId);
+      saveStateEl.textContent += " · '" + (lp ? lp.n : libId) + "' library copy updated";
+      fillFleetSel(); fleetSel.value = libId; syncFleetBtns();
+    }
   }
 });
 document.getElementById("resumeBtn").addEventListener("click", () => {
@@ -1588,6 +1673,7 @@ document.getElementById("resumeBtn").addEventListener("click", () => {
   W = s.w; H = s.h; cells = s.cells;
   art = (s.art && s.art.length === s.cells.length) ? s.art : blankArt(W, H);
   document.getElementById("nameInput").value = s.name || "";
+  currentLibId = s.lib || null;
   document.getElementById("cw").value = W; document.getElementById("ch").value = H;
   syncPreset();
   undoStack = []; lastGivenCells = null;
@@ -1606,6 +1692,7 @@ syncResumeBtn();
       W = s.w; H = s.h; cells = s.cells;
       art = (s.art && s.art.length === s.cells.length) ? s.art : blankArt(W, H);
       document.getElementById("nameInput").value = s.name || "";
+      currentLibId = s.lib || null;
       document.getElementById("cw").value = W; document.getElementById("ch").value = H;
       syncPreset();
       const when = s.ts ? new Date(s.ts) : null;
@@ -1662,6 +1749,10 @@ fetch("editor.html", { cache: "no-store" }).then(r => r.text()).then(t => {
 (function selftest() {
   if (!location.search.includes("selftest=1")) return;
   const out = [];
+  // the test clicks the real Save button — preserve his real checkpoint and
+  // library overlay across the run and put them back in finish()
+  const keepSaved = localStorage.getItem("noqa.editor.saved");
+  const keepLibs = localStorage.getItem("noqa.editor.libSaves");
   const ok = (name, cond) => out.push((cond ? "PASS " : "FAIL ") + name);
   // canvas color management (headless browsers, wide-gamut profiles) can shift
   // an exact primary by 1/255 on the drawImage round-trip — compare with a
@@ -1682,6 +1773,9 @@ fetch("editor.html", { cache: "no-store" }).then(r => r.text()).then(t => {
     inkBtn.classList.add("on"); eraseBtn.classList.remove("on");
     // leave no trace: the test's autosaves must not shape his next real session
     try { localStorage.removeItem(LS_KEY); } catch {}
+    try { keepSaved === null ? localStorage.removeItem(LS_SAVED) : localStorage.setItem(LS_SAVED, keepSaved); } catch {}
+    try { keepLibs === null ? localStorage.removeItem(LS_LIBSAVES) : localStorage.setItem(LS_LIBSAVES, keepLibs); } catch {}
+    currentLibId = null; fillFleetSel(); syncResumeBtn(); syncFleetBtns();
     W = 15; H = 10; cells = blank(W, H); art = blankArt(W, H);
     document.getElementById("nameInput").value = "";
     document.getElementById("cw").value = W; document.getElementById("ch").value = H;
@@ -1943,6 +2037,27 @@ fetch("editor.html", { cache: "no-store" }).then(r => r.text()).then(t => {
         try { const o = JSON.parse(localStorage.getItem(LS_KEY) || "null"); savedOk = !!o && o.w === W && o.cells.length === H && !!o.ts; } catch { savedOk = false; }
         ok("Save writes the draft to this browser", savedOk);
         ok("the save stamp shows the time", document.getElementById("saveState").textContent.indexOf("saved ") === 0);
+        // round 50: the library overlay — Save writes the draft onto its
+        // library entry; Load copy serves HIS version; Load original brings
+        // the pristine (save kept); forget removes the overlay
+        gridDirty = false; fleetSel.value = "0023";
+        document.getElementById("fleetLoadBtn").click();
+        ok("a library load links the draft", currentLibId === "0023");
+        ok("no save yet: Load copy is pristine", art[0][0] === ((g23.c[0] && g23.c[0][0]) || ""));
+        art[0][0] = "#123456"; cells[0][0] = true; gridDirty = false;
+        document.getElementById("saveBtn").click();
+        const ovs = readLibSaves();
+        ok("Save writes the library overlay", !!(ovs["0023"] && ovs["0023"].art && ovs["0023"].art[0][0] === "#123456"));
+        ok("the dropdown marks the saved entry", fleetSel.querySelector('option[value="0023"]').textContent.indexOf("YOURS") >= 0);
+        gridDirty = false; document.getElementById("fleetLoadBtn").click();
+        ok("Load copy serves YOUR saved version", art[0][0] === "#123456");
+        gridDirty = false; document.getElementById("fleetOrigBtn").click();
+        ok("Load original brings the pristine back", art[0][0] === ((g23.c[0] && g23.c[0][0]) || ""));
+        ok("the save survives Load original", (((readLibSaves()["0023"] || {}).art || [[]])[0] || [])[0] === "#123456");
+        forgetLibSave("0023");
+        ok("forget removes the overlay", !readLibSaves()["0023"]);
+        gridDirty = false; document.getElementById("fleetLoadBtn").click();
+        ok("after forget, Load copy is pristine again", art[0][0] !== "#123456");
         // classify answers BESIDE the button and the verdict survives a stroke
         // (a 4x4 diagonal pair: rows/cols "1","1" — two fillings fit, NON-UNIQUE)
         setSize(4, 4);
