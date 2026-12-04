@@ -42,6 +42,8 @@
   .badge.clean { background: #e4ecd9; color: var(--ok); }
   .badge.repaired { background: #f0e2c8; color: var(--accent); }
   .panels { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .panels.four { grid-template-columns: 1fr 1fr 1fr 1fr; }
+  @media (max-width: 640px) { .panels, .panels.four { grid-template-columns: 1fr 1fr; } }
   .panel { text-align: center; }
   .panel .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase;
                 letter-spacing: 0.06em; margin-bottom: 4px; }
@@ -60,7 +62,7 @@
     <button id="btnAll" class="on">All</button>
     <button id="btnFlagged">Flagged only</button>
     <button id="btnNonShip">Show non-shipping</button>
-    <span class="sub">Art = the win reveal (colors layer) · Truth = the puzzle (black/white) · Photo = the source image</span>
+    <span class="sub">Art = the win reveal (colors layer) · Truth = the puzzle (black/white) · Photo = the source image · Screenshot = his authoring-era original (where one survives)</span>
   </div>
   <div class="nav" id="folderNav"></div>
 </header>
@@ -71,7 +73,58 @@
 <script>
 (function () {
   const CELL = 14;
-  const REPAIRED = { "0023": "art exact 2026-12-04 · truth pending", "0030": "truth +1 cell 2026-12-04", "0060": "repaired 2026-12-03" };
+  const REPAIRED = { "0023": "art exact 2026-12-04 · truth pending", "0024": "art +6 cells 2026-12-04 (his editor pass)", "0030": "truth +1 cell 2026-12-04", "0060": "repaired 2026-12-03" };
+  // round 46 (batch H60, his ask): the 41+ authoring-era win-screen screenshots
+  // (found in to import/<category>/) ride beside each card for side-by-side
+  // comparison — the only originality certificate for pre-git puzzles.
+const REFS = {
+  "0011": "screenshots/0011.png",
+  "0012": "screenshots/0012.png",
+  "0013": "screenshots/0013.png",
+  "0014": "screenshots/0014.png",
+  "0015": "screenshots/0015.png",
+  "0016": "screenshots/0016.png",
+  "0020": "screenshots/0020.png",
+  "0023": "screenshots/0023.png",
+  "0026": "screenshots/0026.png",
+  "0027": "screenshots/0027.png",
+  "0028": "screenshots/0028.png",
+  "0029": "screenshots/0029.png",
+  "0030": "screenshots/0030.png",
+  "0031": "screenshots/0031.png",
+  "0034": "screenshots/0034.png",
+  "0035": "screenshots/0035.png",
+  "0036": "screenshots/0036.png",
+  "0037": "screenshots/0037.png",
+  "0038": "screenshots/0038.png",
+  "0039": "screenshots/0039.png",
+  "0041": "screenshots/0041.png",
+  "0042": "screenshots/0042.png",
+  "0043": "screenshots/0043.png",
+  "0044": "screenshots/0044.png",
+  "0045": "screenshots/0045.png",
+  "0046": "screenshots/0046.png",
+  "0047": "screenshots/0047.png",
+  "0048": "screenshots/0048.png",
+  "0049": "screenshots/0049.png",
+  "0051": "screenshots/0051.png",
+  "0052": "screenshots/0052.png",
+  "0055": "screenshots/0055.png",
+  "0056": "screenshots/0056.png",
+  "0057": "screenshots/0057.png",
+  "0058": "screenshots/0058.png",
+  "0059": "screenshots/0059.png",
+  "0060": "screenshots/0060.png",
+  "0061": "screenshots/0061.png",
+  "0062": "screenshots/0062.png",
+  "0063": "screenshots/0063.png",
+  "0065": "screenshots/0065.png",
+  "0066": "screenshots/0066.png",
+  "0068": "screenshots/0068.png",
+  "0070": "screenshots/0070.png",
+  "0071": "screenshots/0071.png",
+};
+  const REF_NOTES = { "0062": "the ORIGINAL 0062 (bug zapper, pre-scorpion restage)", "0011": "the original art, pre-corruption (archived)", "0065": "the original — the art was drawn from this photo" };
   const main = document.getElementById("main");
   const nav = document.getElementById("folderNav");
   const puzzles = SEED_DATA.puzzles;
@@ -135,6 +188,7 @@
       card.id = "p" + id;
       card.dataset.holes = s.holes;
       const img = (typeof IMAGE_MANIFEST !== "undefined" && IMAGE_MANIFEST[id]) || p.image || "";
+      const ref = REFS[id];
       card.innerHTML =
         "<h3>" + (p.name || "(unnamed)") +
         ' <span class="pid">#' + id + "</span>" +
@@ -142,12 +196,15 @@
         (s.holes ? ' <span class="badge holes">HOLES ' + s.holes + "</span>" : ' <span class="badge clean">clean</span>') +
         (REPAIRED[id] ? ' <span class="badge repaired">' + REPAIRED[id] + "</span>" : "") +
         "</h3>" +
-        '<div class="panels">' +
+        '<div class="panels' + (ref ? " four" : "") + '">' +
         '<div class="panel"><div class="lbl">Art (win reveal)</div><canvas></canvas></div>' +
         '<div class="panel"><div class="lbl">Truth (puzzle)</div><canvas></canvas></div>' +
         '<div class="panel"><div class="lbl">Source photo</div>' +
         (img ? '<img loading="lazy" src="images/' + img + '" alt="">' : "<canvas></canvas>") +
         '<div class="meta">' + (img || "no photo") + "</div></div>" +
+        (ref ? '<div class="panel"><div class="lbl">Authoring screenshot</div>' +
+          '<img loading="lazy" src="' + ref + '" alt="">' +
+          '<div class="meta">' + (REF_NOTES[id] || "his original win-screen capture") + "</div></div>" : "") +
         "</div>";
       const cvs = card.querySelectorAll("canvas");
       drawArt(cvs[0], p);
@@ -176,7 +233,7 @@
 
   document.getElementById("subline").textContent =
     totalCards + " puzzles shown (tutorial + shipping" + (rest.length ? " + " + rest.length + " non-shipping hidden" : "") +
-    ") · " + totalFlagged + " flagged for holes · seedVersion " + SEED_DATA.seedVersion;
+    ") · " + totalFlagged + " flagged for holes · " + Object.keys(REFS).length + " authoring screenshots attached · seedVersion " + SEED_DATA.seedVersion;
 
   function navInsert(label, anchor) {
     const a = document.createElement("a");

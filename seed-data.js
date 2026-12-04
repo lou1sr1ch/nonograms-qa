@@ -8625,7 +8625,7 @@ const SEED_DATA = {
           "#a6b9bc",
           "#b6c9d0",
           "#a6b9bc",
-          "#cfc173"
+          "#b6c9d0"
         ],
         [
           "#a6b9bc",
@@ -8661,7 +8661,7 @@ const SEED_DATA = {
           "#b6c9d0",
           "#f4e9ee",
           "#f4e9ee",
-          "#cfc173"
+          "#b6c9d0"
         ],
         [
           "#6f919b",
@@ -8682,7 +8682,7 @@ const SEED_DATA = {
           "#146751",
           "#cfc173",
           "#f4e9ee",
-          "#cfc173",
+          "#b6c9d0",
           "#f4e9ee",
           "#b6c9d0",
           "#f4e9ee"
@@ -8702,14 +8702,14 @@ const SEED_DATA = {
         [
           "#f4e9ee",
           "#30696b",
-          "#cfc173",
+          "#51817d",
           "#51817d",
           "#cfc173",
           "#7a8d7e",
           "#f4e9ee",
           "#b6c9d0",
           "#849da3",
-          "#cfc173"
+          "#b6c9d0"
         ],
         [
           "#f4e9ee",
@@ -8721,7 +8721,7 @@ const SEED_DATA = {
           "#f4e9ee",
           "#b6c9d0",
           "#a6b9bc",
-          "#cfc173"
+          "#b6c9d0"
         ]
       ],
       "fact": "The word \"tulip\" is derived from the Persian word delband, meaning \"turban,\" likely due to the flower's shape or the historical fashion of wearing them in turbans.",
@@ -41702,5 +41702,5 @@ const SEED_DATA = {
     "0019",
     "0027"
   ],
-  "seedVersion": 2026120401
+  "seedVersion": 2026120402
 };
