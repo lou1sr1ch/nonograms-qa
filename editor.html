@@ -36,6 +36,14 @@
   #compareCol { display:none; flex-direction:column; gap:6px; width:min(620px, 40vw); max-width:620px; }
   #compareCol img { width:100%; border:1px solid var(--line); border-radius:10px; display:block; background:#0b0916; }
   #compareCol .bar { padding:8px 10px; }
+  /* round 49 (his ask): crop-before-pixelify. The crop never touches the
+     image — it only narrows what Pixelify reads (and what the peek lays over
+     the grid). The box rides ON the displayed image; the dim outside it is a
+     giant box-shadow clipped to the wrapper. */
+  #cmpImgWrap { position:relative; overflow:hidden; border-radius:10px; }
+  #cropLayer { position:absolute; inset:0; display:none; cursor:crosshair; touch-action:none; z-index:2; }
+  #cropBox { position:absolute; display:none; border:2px solid var(--accent); border-radius:2px;
+             box-shadow:0 0 0 9999px rgba(6,4,14,.55); pointer-events:none; z-index:1; }
   /* round 27: the control bars live in a column of stacked squared blocks to the
      RIGHT of the work frame + source image (his "ton of empty space" ask). No
      sticky pin needed — the column is always beside the work. */
@@ -71,7 +79,7 @@
 </head>
 <body>
 <h1>Puzzle editor</h1>
-<div class="hint" style="margin:-4px 0 12px" id="buildStamp">editor build r48 · 2026-12-04 — if you can read "r48" here, your copy is the latest · <span id="libStamp">library: …</span> <span id="updateStamp"></span></div>
+<div class="hint" style="margin:-4px 0 12px" id="buildStamp">editor build r49 · 2026-12-04 — if you can read "r49" here, your copy is the latest · <span id="libStamp">library: …</span> <span id="updateStamp"></span></div>
 <details class="sub"><summary style="cursor:pointer; color:var(--dim)">what each mode does — tap to open</summary><p style="margin:6px 0 0">The retired in-app editor, recreated as a standalone drafting station. <b style="color:var(--ink)">Values</b>
 mode edits the solution itself (which cells are filled — the clues follow); every cell shows its art color
 at full strength and <b style="color:var(--ink)">TRUE cells carry a gold ring</b> around them, like the app's given
@@ -87,7 +95,10 @@ one shade lighter or darker — drag across cells to shift each one (right-click
 The <b>image column</b> shows any puzzle&rsquo;s fleet-page images — art, truth,
 source photo, authoring screenshot — or an uploaded file, and whatever it shows can be pixelified (each
 cell&rsquo;s area of the image averaged into that cell&rsquo;s color; Art and Truth copy the layer exactly when the
-sizes match) or held over the grid (the peek button, or the Space key). Classify runs the same solver engine as the fleet checker. Everything
+sizes match) or held over the grid (the peek button, or the Space key). <b>Crop for pixelify</b> narrows the read
+to a box you drag on the image — screenshots run a little bigger than the grid&rsquo;s outermost cells, and the
+margins skew the colors; the crop changes only what Pixelify and the peek read, never the image itself, and each
+image&rsquo;s box is remembered. Classify runs the same solver engine as the fleet checker. Everything
 autosaves to THIS browser after every stroke (Save writes on demand and shows the time); Export is only for
 handing the draft to Claude.</p></details>
 
@@ -111,14 +122,21 @@ handing the draft to Claude.</p></details>
         <button id="cmpRefBtn" style="display:none" title="the draft/candidate reference image">Ref</button>
       </span>
     </div>
-    <img id="compareImg" alt="comparison image">
+    <div id="cmpImgWrap">
+      <img id="compareImg" alt="comparison image">
+      <div id="cropBox"></div>
+      <div id="cropLayer"></div>
+    </div>
     <div class="hint" id="compareCap"></div>
     <div class="bar">
       <button id="uploadBtn" title="pick any image file from this computer — it shows here and becomes the pixelify source">Upload image…</button>
       <input type="file" id="fileInput" accept="image/*" style="display:none;">
-      <button id="pixelifyBtn" disabled title="average each cell's area of the shown image into that cell's color — Art and Truth copy the layer EXACTLY when the puzzle sizes match">Pixelify into art</button>
-      <button id="peekBtn" disabled title="hold to lay the shown image over the grid (or hold the Space key)">Hold: over grid</button>
+      <button id="cropBtn" disabled title="drag a box on the image — Pixelify and the peek then read ONLY inside the box; the image itself never changes">Crop for pixelify</button>
+      <button id="cropClearBtn" style="display:none" title="remove the crop — Pixelify reads the whole image again">× crop</button>
+      <button id="pixelifyBtn" disabled title="average each cell's area of the shown image into that cell's color — Art and Truth copy the layer EXACTLY when the puzzle sizes match; with a crop set, only the boxed region is read">Pixelify into art</button>
+      <button id="peekBtn" disabled title="hold to lay the shown image over the grid (or hold the Space key) — with a crop set, only the boxed region is laid over">Hold: over grid</button>
     </div>
+    <div class="hint" id="cropHint" style="display:none"></div>
   </div>
   <div id="toolCol">
     <div class="bar">
@@ -247,6 +265,11 @@ let sourceName = "";
 let peeking = false;      // true while the source image is laid over the grid
 let sourceCanvas = null, sourceCanvasKey = null;  // round 30: natural-size copy for the eyedropper
 let sourceReadable = false;  // round 31: can the page read the image's pixels at all?
+let cropRect = null;      // round 49: {x,y,w,h} in NATURAL image pixels — Pixelify + peek
+                          // read only this window; the image itself is never modified
+let cropArmed = false;    // true while the crop layer is up and a drag draws a new box
+let cropDrag = null;      // {x0,y0,x1,y1} in 0..1 display fractions while dragging
+const LS_CROPS = "noqa.editor.crops";  // crop boxes per image, so a re-picked screenshot keeps its box
 const LS_KEY = "noqa.editor.autosave";
 
 // round 46: the dirty guard — his tulip trap (2026-12-04). "Load copy" (and
@@ -572,9 +595,13 @@ function cellAlpha(filled, hasColor) {
 // where the source image sits relative to the cell grid (cell units, contain
 // fit — the whole image visible, centered, letterboxed). Shared by the peek
 // overlay and pixelify so what he compares IS what gets sampled.
+// round 49: with a crop set, the CROPPED region is what fits the grid — the
+// screenshots carry phone margins past the outermost cells, and fitting the
+// full screenshot skewed every cell's sample area (his report).
 function sourceCellRect() {
   if (!sourceImg || !sourceImg.naturalWidth) return null;
-  const iw = sourceImg.naturalWidth, ih = sourceImg.naturalHeight;
+  const iw = cropRect ? cropRect.w : sourceImg.naturalWidth;
+  const ih = cropRect ? cropRect.h : sourceImg.naturalHeight;
   const s = Math.min(W / iw, H / ih);
   const w = iw * s, h = ih * s;
   return { x: (W - w) / 2, y: (H - h) / 2, w, h };
@@ -645,13 +672,17 @@ function render() {
   for (let x = 5; x < W; x += 5) { cx.beginPath(); cx.moveTo(geo.left + x * geo.cell + 0.5, geo.top); cx.lineTo(geo.left + x * geo.cell + 0.5, geo.top + H * geo.cell); cx.stroke(); }
   for (let y = 5; y < H; y += 5) { cx.beginPath(); cx.moveTo(geo.left, geo.top + y * geo.cell + 0.5); cx.lineTo(geo.left + W * geo.cell, geo.top + y * geo.cell + 0.5); cx.stroke(); }
   // peek: the source image laid over the whole grid, faint cell lines on top so
-  // he can map image regions to cells — the win-screen comparison view
+  // he can map image regions to cells — the win-screen comparison view.
+  // round 49: with a crop set, only the cropped region is drawn (the same
+  // window pixelify reads — compare and sample never disagree).
   if (peeking) {
     const r = sourceCellRect();
     if (r) {
       cx.fillStyle = PAPER;
       cx.fillRect(geo.left, geo.top, W * geo.cell, H * geo.cell);
-      cx.drawImage(sourceImg, geo.left + r.x * geo.cell, geo.top + r.y * geo.cell, r.w * geo.cell, r.h * geo.cell);
+      if (cropRect) cx.drawImage(sourceImg, cropRect.x, cropRect.y, cropRect.w, cropRect.h,
+        geo.left + r.x * geo.cell, geo.top + r.y * geo.cell, r.w * geo.cell, r.h * geo.cell);
+      else cx.drawImage(sourceImg, geo.left + r.x * geo.cell, geo.top + r.y * geo.cell, r.w * geo.cell, r.h * geo.cell);
       cx.strokeStyle = "rgba(232,228,242,0.20)";
       for (let x = 0; x <= W; x++) { cx.beginPath(); cx.moveTo(geo.left + x * geo.cell + 0.5, geo.top); cx.lineTo(geo.left + x * geo.cell + 0.5, geo.top + H * geo.cell); cx.stroke(); }
       for (let y = 0; y <= H; y++) { cx.beginPath(); cx.moveTo(geo.left, geo.top + y * geo.cell + 0.5); cx.lineTo(geo.left + W * geo.cell, geo.top + y * geo.cell + 0.5); cx.stroke(); }
@@ -688,6 +719,10 @@ function setSourceImage(img, name, keepDisplay) {
   const has = !!img;
   document.getElementById("pixelifyBtn").disabled = !has;
   document.getElementById("peekBtn").disabled = !has;
+  document.getElementById("cropBtn").disabled = !has;
+  cropArmed = false;          // a new image means a new crop session
+  restoreCrop();              // ...but a previously-cropped image gets its box back
+  syncCropUI();
   if (!keepDisplay) {
     cmpId = null; cmpMode = "";
     document.getElementById("compareCol").style.display = has ? "flex" : "none";
@@ -804,12 +839,17 @@ function pixelify() {
     return;
   }
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    // the cell's rect in cell units → intersect with the image's rect → image pixels
+    // the cell's rect in cell units → intersect with the image's rect → image
+    // pixels. round 49: the image rect is the CROP window when one is set
+    // (offset into the full image's pixels) — the margins he cropped away are
+    // never read.
     const ix0 = Math.max(r.x, x), iy0 = Math.max(r.y, y);
     const ix1 = Math.min(r.x + r.w, x + 1), iy1 = Math.min(r.y + r.h, y + 1);
     if (ix1 <= ix0 || iy1 <= iy0) { art[y][x] = ""; continue; }
-    const sx0 = (ix0 - r.x) / r.w * iw, sy0 = (iy0 - r.y) / r.h * ih;
-    const sx1 = (ix1 - r.x) / r.w * iw, sy1 = (iy1 - r.y) / r.h * ih;
+    const cx0 = cropRect ? cropRect.x : 0, cy0 = cropRect ? cropRect.y : 0;
+    const cw = cropRect ? cropRect.w : iw, ch = cropRect ? cropRect.h : ih;
+    const sx0 = cx0 + (ix0 - r.x) / r.w * cw, sy0 = cy0 + (iy0 - r.y) / r.h * ch;
+    const sx1 = cx0 + (ix1 - r.x) / r.w * cw, sy1 = cy0 + (iy1 - r.y) / r.h * ch;
     art[y][x] = avgColor(data, iw, ih, sx0, sy0, sx1, sy1);
   }
   setMode("art"); // full-strength preview of what just landed
@@ -817,6 +857,111 @@ function pixelify() {
   gridDirty = true; autosave(); render(); resetStatus();
 }
 document.getElementById("pixelifyBtn").addEventListener("click", pixelify);
+
+// ---- crop before pixelify (round 49, his ask) ----
+// His screenshots run a little bigger than the grid's outermost cells (phone
+// margins), and fitting the whole screenshot skewed every cell's sampled
+// color. The crop is a READ WINDOW ONLY: the image, the file, and the display
+// never change — Pixelify and the peek just read inside the box. Boxes are
+// remembered per image (localStorage) so re-picking a screenshot restores its
+// crop — the 11-puzzle merge pass crops each screenshot once.
+function cropKey() {
+  return cmpId ? cmpId + "|" + cmpMode : (sourceName ? "upload:" + sourceName : "");
+}
+function readCrops() { try { return JSON.parse(localStorage.getItem(LS_CROPS) || "{}"); } catch { return {}; } }
+function saveCrop() {
+  const k = cropKey(); if (!k) return;
+  const all = readCrops();
+  if (cropRect) all[k] = cropRect; else delete all[k];
+  try { localStorage.setItem(LS_CROPS, JSON.stringify(all)); } catch {}
+}
+function restoreCrop() {
+  const k = cropKey();
+  const c = k ? readCrops()[k] : null;
+  cropRect = (c && sourceImg && sourceImg.naturalWidth &&
+              c.w > 3 && c.h > 3 &&
+              c.x >= -1 && c.y >= -1 &&
+              c.x + c.w <= sourceImg.naturalWidth + 1 &&
+              c.y + c.h <= sourceImg.naturalHeight + 1) ? c : null;
+}
+function syncCropUI() {
+  const layer = document.getElementById("cropLayer");
+  const box = document.getElementById("cropBox");
+  const btn = document.getElementById("cropBtn");
+  const clear = document.getElementById("cropClearBtn");
+  const hint = document.getElementById("cropHint");
+  layer.style.display = (cropArmed && sourceImg) ? "block" : "none";
+  btn.classList.toggle("on", cropArmed);
+  btn.textContent = cropArmed ? "Drag a box on the image…" : "Crop for pixelify";
+  clear.style.display = cropRect ? "" : "none";
+  if (cropRect && sourceImg && sourceImg.naturalWidth) {
+    box.style.display = "block";
+    box.style.left = (cropRect.x / sourceImg.naturalWidth * 100) + "%";
+    box.style.top = (cropRect.y / sourceImg.naturalHeight * 100) + "%";
+    box.style.width = (cropRect.w / sourceImg.naturalWidth * 100) + "%";
+    box.style.height = (cropRect.h / sourceImg.naturalHeight * 100) + "%";
+  } else box.style.display = "none";
+  if (cropArmed) {
+    hint.style.display = "";
+    hint.textContent = "drag a box around just the grid on the image — Pixelify and the peek will read only inside it · Esc cancels · the image itself never changes";
+  } else if (cropRect) {
+    hint.style.display = "";
+    hint.textContent = "crop active — Pixelify and the peek read only inside the box (the image is unchanged) · × crop removes it";
+  } else hint.style.display = "none";
+}
+function cropFrac(e) {
+  const r = document.getElementById("compareImg").getBoundingClientRect();
+  const cl = v => Math.max(0, Math.min(1, v));
+  return { x: cl((e.clientX - r.left) / (r.width || 1)), y: cl((e.clientY - r.top) / (r.height || 1)) };
+}
+document.getElementById("cropBtn").addEventListener("click", () => {
+  if (!sourceImg) return;
+  cropArmed = !cropArmed;
+  cropDrag = null;
+  syncCropUI();
+});
+document.getElementById("cropClearBtn").addEventListener("click", () => {
+  cropRect = null; saveCrop(); syncCropUI(); render();
+});
+{
+  const layer = document.getElementById("cropLayer");
+  layer.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    const f = cropFrac(e);
+    cropDrag = { x0: f.x, y0: f.y, x1: f.x, y1: f.y };
+    try { layer.setPointerCapture(e.pointerId); } catch {}
+    const box = document.getElementById("cropBox");
+    box.style.display = "block";
+    box.style.left = (f.x * 100) + "%"; box.style.top = (f.y * 100) + "%";
+    box.style.width = "0%"; box.style.height = "0%";
+  });
+  layer.addEventListener("pointermove", e => {
+    if (!cropDrag) return;
+    const f = cropFrac(e);
+    cropDrag.x1 = f.x; cropDrag.y1 = f.y;
+    const box = document.getElementById("cropBox");
+    box.style.left = (Math.min(cropDrag.x0, f.x) * 100) + "%";
+    box.style.top = (Math.min(cropDrag.y0, f.y) * 100) + "%";
+    box.style.width = (Math.abs(f.x - cropDrag.x0) * 100) + "%";
+    box.style.height = (Math.abs(f.y - cropDrag.y0) * 100) + "%";
+  });
+  layer.addEventListener("pointerup", e => {
+    if (!cropDrag) return;
+    const f = cropFrac(e);
+    const fx0 = Math.min(cropDrag.x0, f.x), fy0 = Math.min(cropDrag.y0, f.y);
+    const fx1 = Math.max(cropDrag.x0, f.x), fy1 = Math.max(cropDrag.y0, f.y);
+    cropDrag = null;
+    cropArmed = false;
+    const nw = sourceImg.naturalWidth, nh = sourceImg.naturalHeight;
+    const w = (fx1 - fx0) * nw, h = (fy1 - fy0) * nh;
+    if (w >= 4 && h >= 4) {   // a real box, not a stray click
+      cropRect = { x: Math.round(fx0 * nw), y: Math.round(fy0 * nh), w: Math.round(w), h: Math.round(h) };
+      saveCrop();
+    }
+    syncCropUI(); render();
+  });
+  layer.addEventListener("pointercancel", () => { cropDrag = null; cropArmed = false; syncCropUI(); });
+}
 // peek: hold the button (touch or mouse) or the Space key — release to return
 function setPeek(v) {
   if (!sourceImg) v = false;
@@ -835,6 +980,7 @@ function setPeek(v) {
   pb.addEventListener("touchcancel", () => setPeek(false));
   const formTarget = t => t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
   window.addEventListener("keydown", e => {
+    if (e.code === "Escape" && cropArmed) { cropArmed = false; cropDrag = null; syncCropUI(); return; }
     if (e.code === "Space" && !formTarget(e.target)) { e.preventDefault(); setPeek(true); }
     if (e.code === "KeyZ" && !formTarget(e.target)) {
       // round 34: Ctrl/Cmd+Z = undo (his "ctrl z doesn't undo"). This branch
@@ -1699,6 +1845,20 @@ fetch("editor.html", { cache: "no-store" }).then(r => r.text()).then(t => {
         ok("Z+click on the grid samples but never paints a cell",
            (JSON.stringify(art) + "|" + JSON.stringify(cells)) === beforeGrid);
         window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyZ", bubbles: true }));
+        // ---- round 49: crop limits what pixelify reads; the image never changes ----
+        const srcBefore = document.getElementById("compareImg").src;
+        cropRect = { x: 0, y: 0, w: 1, h: 2 };   // left half of the 2x2: red over green
+        saveCrop(); syncCropUI();
+        ok("crop box shows on the image", document.getElementById("cropBox").style.display === "block" &&
+           document.getElementById("cropClearBtn").style.display !== "none");
+        pixelify();
+        ok("cropped pixelify reads only the crop", near(art[0][1], "#ff0000") && near(art[3][2], "#00ff00") &&
+           art[0][0] === "" && art[0][3] === "");
+        ok("the crop never touches the image", document.getElementById("compareImg").src === srcBefore &&
+           sourceImg.naturalWidth === 2);
+        cropRect = null; saveCrop(); syncCropUI();
+        ok("crop clears", cropRect === null && document.getElementById("cropClearBtn").style.display === "none");
+        pixelify();   // restore the full quadrant art for any later reader
         // ---- round 33: lighten/darken (applyCell takes x,y = col,row) ----
         setSize(15, 10);
         setSourceImage(null);
